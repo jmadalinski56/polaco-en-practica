@@ -1761,15 +1761,38 @@ let activeRec = null;
 let recTimer = null;
 let recFinish = null;   // termina el intento actual con lo que se haya oído
 
+// Cierre suave: stop() en vez de abort() y el sonido vuelve al altavoz SOLO cuando el
+// reconocimiento terminó de verdad (onend). En iPhone, cortar con abort() y cambiar el modo
+// de audio al mismo tiempo podía dejar el micrófono «colgado» para la frase siguiente.
+let closingRec = null;
+function closeGently(r) {
+  r.onresult = r.onerror = r.onspeechend = r.onaudiostart = null;
+  closingRec = r;
+  const restore = () => {
+    if (closingRec !== r) return;
+    closingRec = null;
+    r.onend = null;
+    mlog("micrófono cerrado");
+    setAudioSession("playback");   // devolver el sonido al altavoz
+  };
+  r.onend = restore;
+  try { r.stop(); } catch (e) {}
+  setTimeout(() => { if (closingRec === r) { try { r.abort(); } catch (e) {} restore(); } }, 1500);
+}
+function dropClosing() {
+  const c = closingRec;
+  if (!c) return;
+  closingRec = null;
+  c.onend = null;
+  try { c.abort(); } catch (e) {}
+  mlog("cierre anterior cortado");
+}
+
 function killRecognition() {
   clearTimeout(recTimer);
   const r = activeRec;
   activeRec = null; recFinish = null; listening = false;
-  if (r) {
-    r.onresult = r.onerror = r.onend = r.onspeechend = r.onaudiostart = null;
-    try { r.abort(); } catch (e) {}
-    setAudioSession("playback");   // devolver el sonido al altavoz
-  }
+  if (r) closeGently(r);
   const m = $("micBtn"); if (m) m.classList.remove("listening");
 }
 
@@ -1788,6 +1811,7 @@ function startSpeech() {
   stopSpeech();
   if (myVoiceAudio) myVoiceAudio.pause();
   killRecognition();
+  dropClosing();   // si el anterior aún se está cerrando, lo cortamos ya
   stopRecorder();
   const drillAtStart = currentDrill();
 
