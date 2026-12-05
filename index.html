@@ -1551,6 +1551,7 @@ function mlog(ev) {
 // suena nada, volvemos a «auto». Antes del 🎤 NO forzamos «play-and-record» (dejaba el micro sordo).
 function setAudioSession(type) {
   try {
+    if (iosMic) return;   // micrófono continuo (iPhone) activo: no tocar el audio
     if (navigator.audioSession && navigator.audioSession.type !== type) {
       navigator.audioSession.type = type;
       if (typeof mlog === "function") mlog("audioSession → " + type);
@@ -1805,6 +1806,7 @@ function dropClosing() {
 }
 
 function killRecognition() {
+  if (iosArmed) iosDisarm();
   clearTimeout(recTimer);
   const r = activeRec;
   activeRec = null; recFinish = null; listening = false;
@@ -1816,8 +1818,99 @@ function killRecognition() {
 // IMPORTANTE (iPhone/iPad, en Safari y también en Chrome, que allí usa el mismo motor WebKit):
 // rec.start() tiene que llamarse en el mismo instante del toque, sin «await» ni pausas antes.
 // Si no, el micrófono parece escuchar pero nunca llega nada.
+/* iPhone/iPad: el sistema solo deja arrancar el reconocimiento UNA vez por página; los siguientes
+   start() reciben silencio (probado en un iPhone con una página de prueba, 2026-12-05).
+   Solución: un solo reconocimiento continuo que se queda encendido; cada toque de 🎤 significa
+   «evalúa lo que digo ahora». Se apaga al ocultar la página. */
+let iosMic = null;      // { rec, n: nº de resultados recibidos }
+let iosArmed = null;    // intento en curso: { od, interim, drill, finish }
+let iosStarts = 0;
+function iosStop(why) {
+  const m = iosMic;
+  iosMic = null;
+  if (iosArmed) iosArmed.finish([], why || "apagado");
+  if (m) {
+    m.rec.onresult = m.rec.onerror = m.rec.onend = m.rec.onsoundstart = null;
+    try { m.rec.stop(); } catch (e) {}
+    mlog("micrófono continuo apagado (" + (why || "") + ")");
+  }
+  relaxAudioSession(300);
+}
+function iosDisarm() {
+  clearTimeout(recTimer);
+  iosArmed = null; listening = false;
+  const b = $("micBtn"); if (b) b.classList.remove("listening");
+}
+function iosEnsureMic() {
+  if (iosMic) return true;
+  const rec = new SR();
+  rec.lang = "pl-PL";
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 5;
+  const m = { rec, n: 0 };
+  rec.onstart = () => mlog("continuo: start");
+  rec.onsoundstart = () => { mlog("continuo: soundstart"); if (iosArmed) setStatus("Te escucho… 🇵🇱", "live"); };
+  rec.onresult = (e) => {
+    m.n = e.results.length;
+    const a = iosArmed;
+    if (!a) return;
+    for (let i = a.od; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) { mlog("resultado final: " + r[0].transcript); a.finish(Array.from(r).map((x) => x.transcript), "final"); return; }
+    }
+    a.interim = Array.from(e.results).slice(a.od).map((r) => r[0].transcript).join(" ");
+    if (a.interim.trim()) { mlog("parcial: " + a.interim); clearTimeout(recTimer); recTimer = setTimeout(() => { if (iosArmed === a) a.finish([a.interim], "parcial 2,5 s"); }, 2500); }
+  };
+  rec.onerror = (e) => {
+    mlog("continuo: error " + e.error);
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") { iosStop("permiso"); setStatus(MIC_BLOCKED, "err"); }
+  };
+  rec.onend = () => {
+    mlog("continuo: end");
+    if (iosMic !== m) return;
+    iosMic = null;
+    const a = iosArmed;
+    if (a) a.finish(a.interim ? [a.interim] : [], "end");
+    relaxAudioSession(300);
+  };
+  iosMic = m;
+  iosStarts++;
+  try { rec.start(); mlog("continuo: start() llamado (#" + iosStarts + ")"); }
+  catch (e) { mlog("continuo: start() falló: " + e.message); iosMic = null; return false; }
+  return true;
+}
+function startSpeechIOS() {
+  // tocar 🎤 mientras escucha = «ya terminé de hablar»
+  if (iosArmed) { const a = iosArmed; mlog("toque: terminar"); a.finish(a.interim ? [a.interim] : [], "toque"); return; }
+  micT0 = performance.now();
+  mlog("— intento nuevo (iPhone) —");
+  stopSpeech();
+  const fresh = !iosMic;
+  if (!iosEnsureMic()) { setStatus("No se pudo iniciar el micrófono. Recarga la página (↻) y toca 🎤.", "err"); return; }
+  const drill = currentDrill();
+  const a = { od: fresh ? 0 : iosMic.n, interim: "", drill };
+  a.finish = (alts, why) => {
+    if (iosArmed !== a) return;
+    mlog("fin: " + why);
+    iosDisarm();
+    const heard = (alts || []).filter((x) => x && x.trim());
+    if (currentDrill() !== drill) return;
+    if (heard.length) onHeard(heard);
+    else if (why !== "apagado") setStatus("No te escuché. Toca 🎤 y habla un poco más fuerte. Si el micrófono no responde, recarga la página (↻).", "err");
+  };
+  iosArmed = a;
+  listening = true;
+  const mic = $("micBtn"); if (mic) mic.classList.add("listening");
+  setStatus("Te escucho… habla ahora 🇵🇱 (toca 🎤 al terminar)", "live");
+  recTimer = setTimeout(() => { if (iosArmed === a) a.finish(a.interim ? [a.interim] : [], "tiempo agotado"); }, 10000);
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden && iosMic) iosStop("página oculta"); });
+window.addEventListener("pagehide", () => { if (iosMic) iosStop("pagehide"); });
+
 function startSpeech() {
   if (!SR) return;
+  if (IS_IOS) { startSpeechIOS(); return; }
   // tocar 🎤 mientras escucha = «ya terminé de hablar»
   if (listening && activeRec) { mlog("toque: stop()"); try { activeRec.stop(); } catch (e) {} return; }
 
