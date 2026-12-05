@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Test mikrofonu</title>
+<title>Test mikrofonu 2</title>
 <style>
   :root { --tlo: #fbf8f2; --karta: #fff; --tekst: #1a1a1a; --akcent: #c8324b; --ok: #1e7b34; --zle: #b3261e; --ramka: #d8d0c0; }
   @media (prefers-color-scheme: dark) { :root { --tlo: #16181c; --karta: #22262c; --tekst: #f2f2f2; --akcent: #f07b8e; --ok: #6fd08a; --zle: #ff8a80; --ramka: #3d4550; } }
@@ -25,21 +25,23 @@
 </head>
 <body>
 <main>
-  <h1>🎤 Test mikrofonu na iPhonie</h1>
-  <p>Przy każdym przycisku: dotknij go i powiedz <b>„dzień dobry”</b>. Zrób tak <b>3 razy pod rząd</b>, bez czekania. Potem następny przycisk. Na koniec zrób zrzut ekranu.</p>
+  <h1>🎤 Test mikrofonu – część 2</h1>
+  <p><b>Ważne:</b> przed każdym sposobem <b>odśwież stronę</b> – dotknij na dole strzałki w kółku ↻.</p>
+  <p>Potem dotknij przycisku i powiedz <b>„dzień dobry”</b>. Zrób to <b>3 razy</b>. Na koniec jeden zrzut ekranu z wynikami wszystkich sposobów (wyniki zostają po odświeżeniu).</p>
 
-  <div class="karta"><h2>Sposób 1 – nowy mikrofon za każdym razem</h2>
-    <p class="opis">Tak działa teraz aplikacja.</p>
+  <div class="karta"><h2>Sposób 1 – jak teraz w aplikacji</h2>
+    <p class="opis">Dla porównania.</p>
     <button type="button" data-w="1">🎤 Sposób 1</button><div class="stan" id="s1"></div><ol id="l1"></ol></div>
 
-  <div class="karta"><h2>Sposób 2 – jeden mikrofon używany wiele razy</h2>
-    <p class="opis">Ten sam mikrofon przy każdej próbie.</p>
+  <div class="karta"><h2>Sposób 2 – lektor mówi „dobrze”</h2>
+    <p class="opis">Po każdej próbie usłyszysz „dobrze”. <b>Poczekaj</b>, aż lektor skończy, i dopiero wtedy dotknij znowu.</p>
     <button type="button" data-w="2">🎤 Sposób 2</button><div class="stan" id="s2"></div><ol id="l2"></ol></div>
 
-  <div class="karta"><h2>Sposób 3 – nowy mikrofon, poprzedni „wyrwany”</h2>
-    <p class="opis">Po usłyszeniu słów mikrofon jest od razu przerywany.</p>
+  <div class="karta"><h2>Sposób 3 – mikrofon w „nowej stronie”</h2>
+    <p class="opis">Każda próba w osobnym, niewidocznym okienku.</p>
     <button type="button" data-w="3">🎤 Sposób 3</button><div class="stan" id="s3"></div><ol id="l3"></ol></div>
 
+  <p><button type="button" id="czysc" style="background:#666">Wyczyść wyniki</button></p>
   <p id="brak" hidden class="zle">Ta przeglądarka nie ma rozpoznawania mowy.</p>
 </main>
 <script>
@@ -47,47 +49,71 @@
   "use strict";
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { document.getElementById("brak").hidden = false; return; }
-  var wspolny = null;          // sposób 2
-  var aktywny = null;          // { rec, w, koniec }
-  var ostatniKoniec = 0;
+  var KLUCZ = "test-mikrofonu-2";
+  var wyniki = {};
+  try { wyniki = JSON.parse(localStorage.getItem(KLUCZ) || "{}"); } catch (x) { wyniki = {}; }
+  var aktywny = false, ostatniKoniec = 0;
 
-  function dopisz(w, tekst, klasa) {
-    var li = document.createElement("li");
-    li.textContent = tekst;
-    if (klasa) li.className = klasa;
-    document.getElementById("l" + w).appendChild(li);
+  function pokaz() {
+    [1, 2, 3].forEach(function (w) {
+      var ol = document.getElementById("l" + w);
+      ol.innerHTML = "";
+      (wyniki[w] || []).forEach(function (r) {
+        var li = document.createElement("li");
+        li.textContent = r.t; li.className = r.ok ? "ok" : "zle";
+        ol.appendChild(li);
+      });
+    });
+  }
+  function dopisz(w, t, ok) {
+    (wyniki[w] = wyniki[w] || []).push({ t: t, ok: ok });
+    try { localStorage.setItem(KLUCZ, JSON.stringify(wyniki)); } catch (x) {}
+    pokaz();
   }
   function stan(w, t) { document.getElementById("s" + w).textContent = t; }
 
+  function powiedzDobrze(gotowe) {
+    try {
+      var u = new SpeechSynthesisUtterance("dobrze");
+      u.lang = "pl-PL"; u.rate = 1;
+      var v = speechSynthesis.getVoices().filter(function (x) { return /^pl/i.test(x.lang); })[0];
+      if (v) u.voice = v;
+      u.onend = u.onerror = function () { gotowe(); };
+      speechSynthesis.speak(u);
+      setTimeout(gotowe, 4000);
+    } catch (x) { gotowe(); }
+  }
+
   function proba(w, btn) {
     if (aktywny) return;
-    var przerwa = ostatniKoniec ? ((performance.now() - ostatniKoniec) / 1000).toFixed(1) + " s po poprzedniej" : "pierwsza";
-    var rec;
-    if (w === 2) { if (!wspolny) wspolny = new SR(); rec = wspolny; } else rec = new SR();
+    var nr = ostatniKoniec ? "kolejna" : "pierwsza po odświeżeniu";
+    var ramka = null, rec;
+    if (w === 3) {
+      ramka = document.createElement("iframe");
+      ramka.style.display = "none";
+      document.body.appendChild(ramka);
+      var RS = ramka.contentWindow.SpeechRecognition || ramka.contentWindow.webkitSpeechRecognition || SR;
+      rec = new RS();
+    } else rec = new SR();
     rec.lang = "pl-PL"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-    var dzwiek = false, tekst = "", zakonczono = false;
-    var timer = null;
-    var a = { rec: rec, w: w };
-    aktywny = a;
+    var dzwiek = false, tekst = "", zakonczono = false, timer = null;
+    aktywny = true;
     function koniec(powod) {
       if (zakonczono) return;
       zakonczono = true;
       clearTimeout(timer);
       btn.classList.remove("slucha");
-      aktywny = null;
       ostatniKoniec = performance.now();
-      if (tekst) dopisz(w, "✅ usłyszał: „" + tekst + "” (" + przerwa + ")", "ok");
-      else dopisz(w, (dzwiek ? "❌ był dźwięk, brak słów" : "❌ cisza – nic nie dotarło") + " (" + przerwa + ", " + powod + ")", "zle");
-      stan(w, "");
+      if (ramka) { var r = ramka; setTimeout(function () { r.remove(); }, 500); }
+      if (tekst) dopisz(w, "✅ usłyszał: „" + tekst + "” (" + nr + ")", true);
+      else dopisz(w, (dzwiek ? "❌ był dźwięk, brak słów" : "❌ cisza") + " (" + nr + ", " + powod + ")", false);
+      if (w === 2) { stan(w, "Lektor mówi „dobrze”…"); powiedzDobrze(function () { if (aktywny) { aktywny = false; stan(w, "Gotowe – możesz dotknąć znowu"); } }); }
+      else { aktywny = false; stan(w, ""); }
     }
     rec.onsoundstart = function () { dzwiek = true; stan(w, "Słyszę dźwięk…"); };
     rec.onresult = function (e) {
       tekst = Array.prototype.map.call(e.results, function (r) { return r[0].transcript; }).join(" ");
-      var fin = e.results[e.results.length - 1].isFinal;
-      if (fin) {
-        if (w === 3) { try { rec.abort(); } catch (x) {} koniec("wynik"); }
-        else { try { rec.stop(); } catch (x) {} }
-      }
+      if (e.results[e.results.length - 1].isFinal) { try { rec.stop(); } catch (x) {} }
     };
     rec.onerror = function (e) { if (!tekst) koniec("błąd " + e.error); };
     rec.onend = function () { koniec("koniec"); };
@@ -100,6 +126,10 @@
   document.querySelectorAll("button[data-w]").forEach(function (b) {
     b.addEventListener("click", function () { proba(Number(b.dataset.w), b); });
   });
+  document.getElementById("czysc").addEventListener("click", function () {
+    wyniki = {}; try { localStorage.removeItem(KLUCZ); } catch (x) {} pokaz();
+  });
+  pokaz();
 })();
 </script>
 </body>
