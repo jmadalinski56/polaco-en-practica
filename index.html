@@ -1775,6 +1775,7 @@ function closeGently(r) {
     mlog("micrófono cerrado");
     setAudioSession("playback");   // devolver el sonido al altavoz
   };
+  if (r._ended) { restore(); return; }   // ya terminó solo: devolver el sonido al instante
   r.onend = restore;
   try { r.stop(); } catch (e) {}
   setTimeout(() => { if (closingRec === r) { try { r.abort(); } catch (e) {} restore(); } }, 1500);
@@ -1873,7 +1874,7 @@ function startSpeech() {
     } else if (e.error === "network") setStatus("El reconocimiento de voz necesita internet. Revisa la conexión y toca 🎤.", "err");
     else setStatus("No funcionó el reconocimiento (" + e.error + "). Toca 🎤 otra vez.", "err");
   };
-  rec.onend = () => { mlog("end"); if (!done) finish(interim ? [interim] : [], "end"); };
+  rec.onend = () => { rec._ended = true; mlog("end"); if (!done) finish(interim ? [interim] : [], "end"); };
   try { rec.start(); mlog("start() llamado"); }
   catch (e) { mlog("start() falló: " + e.message); done = true; killRecognition(); stopRecorder(); setStatus("No se pudo iniciar el micrófono. Inténtalo otra vez.", "err"); return; }
 
