@@ -1547,8 +1547,8 @@ function mlog(ev) {
 }
 
 // iPhone/iPad: después de usar el micrófono, iOS deja el audio en modo «llamada» y la voz sale
-// por el auricular (casi inaudible) o no sale. Con la Audio Session API (Safari 16.4+, también
-// Chrome en iPhone) pedimos «playback» antes de hablar y «play-and-record» antes de escuchar.
+// por el auricular. Con la Audio Session API pedimos «playback» antes de hablar y, cuando ya no
+// suena nada, volvemos a «auto». Antes del 🎤 NO forzamos «play-and-record» (dejaba el micro sordo).
 function setAudioSession(type) {
   try {
     if (navigator.audioSession && navigator.audioSession.type !== type) {
@@ -1568,7 +1568,7 @@ function relaxAudioSession(ms) {
     if (sy && (sy.speaking || sy.pending)) return;
     if (typeof listening !== "undefined" && listening) return;
     setAudioSession("auto");
-  }, ms == null ? 700 : ms);
+  }, ms == null ? 1200 : ms);
 }
 
 // Una sola locución; devuelve una promesa que se resuelve al terminar.
