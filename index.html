@@ -1558,8 +1558,22 @@ function setAudioSession(type) {
   } catch (e) {}
 }
 
+// Cuando ya no suena nada, volvemos al modo «auto». Así, al tocar 🎤 no hay que cambiar el modo
+// de audio en el último instante (en iPhone eso dejaba el micrófono «sordo»: start sin sonido).
+let relaxT = null;
+function relaxAudioSession(ms) {
+  clearTimeout(relaxT);
+  relaxT = setTimeout(() => {
+    const sy = window.speechSynthesis;
+    if (sy && (sy.speaking || sy.pending)) return;
+    if (typeof listening !== "undefined" && listening) return;
+    setAudioSession("auto");
+  }, ms == null ? 700 : ms);
+}
+
 // Una sola locución; devuelve una promesa que se resuelve al terminar.
 function sayOnce(text, rate, btn) {
+  clearTimeout(relaxT);
   setAudioSession("playback");
   const synth = window.speechSynthesis;
   if (synth.paused) { try { synth.resume(); } catch (e) {} }   // WebKit a veces queda en pausa
@@ -1576,9 +1590,10 @@ function sayOnce(text, rate, btn) {
     }
     u.rate = rate;
     u.onstart = () => { mlog("voz: start «" + text.slice(0, 24) + "»"); if (btn) btn.classList.add("speaking"); };
-    u.onend = () => { mlog("voz: end"); if (btn) btn.classList.remove("speaking"); resolve(true); };
+    u.onend = () => { mlog("voz: end"); if (btn) btn.classList.remove("speaking"); relaxAudioSession(); resolve(true); };
     u.onerror = (e) => {
       mlog("voz: error " + (e && e.error));
+      relaxAudioSession();
       if (btn) btn.classList.remove("speaking");
       if (e && e.error && e.error !== "interrupted" && e.error !== "canceled" && e.error !== "not-allowed") toast("🔇 No se pudo reproducir el audio. Revisa el volumen y que tengas una voz polaca instalada.");
       resolve(false);
@@ -1773,7 +1788,7 @@ function closeGently(r) {
     closingRec = null;
     r.onend = null;
     mlog("micrófono cerrado");
-    setAudioSession("playback");   // devolver el sonido al altavoz
+    relaxAudioSession(0);   // modo «auto»: el sistema elige altavoz; listo para el próximo 🎤
   };
   if (r._ended) { restore(); return; }   // ya terminó solo: devolver el sonido al instante
   r.onend = restore;
@@ -1816,7 +1831,10 @@ function startSpeech() {
   stopRecorder();
   const drillAtStart = currentDrill();
 
-  setAudioSession("play-and-record");
+  // NO cambiamos a «play-and-record» aquí: el cambio en el último instante dejaba el micrófono
+  // sin sonido en iPhone. Solo salimos de «playback» (si el lector sonaba) y el sistema decide.
+  clearTimeout(relaxT);
+  if (navigator.audioSession && navigator.audioSession.type === "playback") setAudioSession("auto");
   const rec = new SR();   // objeto nuevo en cada intento
   rec.lang = "pl-PL";
   rec.interimResults = true;   // algunos móviles terminan sin resultado «final»: usamos el parcial
